@@ -1,0 +1,5 @@
+{
+  "name": "WordQuest.Meadow",
+  "rootNamespace": "WordQuest.Meadow",
+  "references": ["Unity.InputSystem", "Unity.TextMeshPro", "UnityEngine.UI"]
+}

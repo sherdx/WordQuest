@@ -1,0 +1,12 @@
+{
+  "name": "WordQuest.PlayMode.Tests",
+  "references": [
+    "WordQuest.Meadow",
+    "Unity.InputSystem",
+    "Unity.TextMeshPro",
+    "UnityEngine.UI"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ]
+}

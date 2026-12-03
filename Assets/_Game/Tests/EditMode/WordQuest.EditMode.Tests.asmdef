@@ -1,0 +1,13 @@
+{
+  "name": "WordQuest.EditMode.Tests",
+  "references": [
+    "WordQuest.Meadow",
+    "Unity.RenderPipelines.Universal.Runtime"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ]
+}
