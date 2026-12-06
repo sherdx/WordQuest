@@ -103,7 +103,7 @@ namespace WordQuest.Meadow.Tests
             Assert.That(game.RoundCleared, Is.EqualTo(9));
             Assert.That(game.Phase, Is.EqualTo(ArticlePhase.RoundClear));
             game.Continue();
-            Assert.That(game.RemainingHearts, Is.EqualTo(3));
+            Assert.That(game.RemainingHearts, Is.EqualTo(5));
             Miss(game, game.Active[0]);
             Assert.That(ClearLevel(game), Does.Contain("girl"));
         }
@@ -120,7 +120,7 @@ namespace WordQuest.Meadow.Tests
             Solve(game, game.Active[0]);
             var target = game.Active[0];
             int pending = game.Pending;
-            for (int i = 0; i < 4; i++) Miss(game, target);
+            for (int i = 0; i < 5; i++) Miss(game, target);
             Assert.That(game.RemainingHearts, Is.Zero);
             Assert.That(game.Phase, Is.EqualTo(ArticlePhase.Escaped));
             Assert.That(game.Pending, Is.EqualTo(pending));
@@ -164,7 +164,7 @@ namespace WordQuest.Meadow.Tests
             Assert.That(game.Phase, Is.EqualTo(ArticlePhase.RoundClear));
             game.Continue();
             Assert.That(game.Round, Is.EqualTo(2));
-            Assert.That(game.RemainingHearts, Is.EqualTo(4));
+            Assert.That(game.RemainingHearts, Is.EqualTo(5));
         }
 
         [Test]

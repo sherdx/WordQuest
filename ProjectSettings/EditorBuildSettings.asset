@@ -6,6 +6,9 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
+    path: Assets/_Game/Scenes/GardenMenu.unity
+    guid: ac5c7697626737d4a8995fa7ffe73ddd
+  - enabled: 1
     path: Assets/_Game/Scenes/ArticleTrail.unity
     guid: b8df628f86abfe349a2a20cb6c3f4fbf
   - enabled: 1

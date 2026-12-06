@@ -30,13 +30,20 @@ namespace WordQuest.Meadow
         private readonly TextMeshProUGUI level, progress, points, heartCount, feedback;
         private readonly TextMeshProUGUI menuTitle, menuMessage, menuScore, menuButton;
         private readonly ArticleHudShape[] heartFill = new ArticleHudShape[ArticleTrail.HeartsPerRound];
-        private readonly Choice first, second;
+        private static readonly Color[] ChoiceFaces = { Sky, Orange, Mint, Lilac };
+        private readonly Choice[] choices = new Choice[4];
+        private readonly RectTransform promptPanel;
+        private readonly TextMeshProUGUI fullPrompt;
+        private int choiceCount;
+        private bool isArticleLesson;
+        private static readonly Rect GamesBounds = new Rect(520f, 521f, 240f, 41f);
         private int lastRound = -1, lastRemaining = -1, lastPoints = -1, lastHearts = -1;
         private string roundName = "";
 
         private sealed class Choice
         {
-            public RectTransform Ring, Check;
+            public RectTransform Root, Ring, Check;
+            public TextMeshProUGUI Label;
 
             public void Select(bool selected)
             {
@@ -52,7 +59,7 @@ namespace WordQuest.Meadow
             var lesson = Sticker(board, "Level sticker", 192, 51, 346, 74, Parchment);
             Flower(lesson, 33, 37, 40);
             level = Text(lesson, "Current level", "", 60, 25, 273, 36, 25, Ink);
-            AutoSize(level, 19);
+            AutoSize(level, 15);
             progress = Text(lesson, "Level progress", "", 61, 54, 259, 24, 17, Plum);
 
             points = scoreLabel;
@@ -69,8 +76,8 @@ namespace WordQuest.Meadow
             Shape(pause, "Pause left", ArticleHudShape.Form.Panel, 22, 28, 7, 23, Ink);
             Shape(pause, "Pause right", ArticleHudShape.Form.Panel, 35, 28, 7, 23, Ink);
 
-            first = MakeChoice(board, FirstChoice, "A", Sky, new Color32(42, 112, 188, 255));
-            second = MakeChoice(board, SecondChoice, "An", Orange, new Color32(185, 82, 38, 255));
+            for (int i = 0; i < choices.Length; i++)
+                choices[i] = MakeChoice(board, FirstChoice, "Choice " + (i + 1), ChoiceFaces[i], Plum);
             var switchHint = Sticker(board, "Article control", 223, 670, 236, 34, Parchment, false);
             Mouse(switchHint, 22, 17);
             Text(switchHint, "Switching instruction", "Right-click to switch", 43, 17, 184, 29, 17, Ink);
@@ -84,6 +91,12 @@ namespace WordQuest.Meadow
             feedback = ui.Text(bubble, "Field feedback", "", 143, 50, 253, 80, 24, Ink);
             feedback.textWrappingMode = TextWrappingModes.Normal;
             AutoSize(feedback, 18);
+
+            promptPanel = Sticker(board, "Prompt preview", 640, 449, 690, 86, Milk);
+            fullPrompt = ui.Text(promptPanel, "Complete prompt", "", 345, 43, 655, 72, 23, Ink);
+            fullPrompt.textWrappingMode = TextWrappingModes.Normal;
+            AutoSize(fullPrompt, 18);
+            Preview(null);
 
             menu = TrailView.Rect(board, "Trail menu", 640, 360, 1280, 720);
             Shape(menu, "Garden shade", ArticleHudShape.Form.Tile, 640, 360, 1280, 720, new Color32(39, 27, 58, 178));
@@ -106,8 +119,9 @@ namespace WordQuest.Meadow
             var button = Sticker(card, "Menu action", 295, ActionBounds.center.y - 159.5f, ActionBounds.width, ActionBounds.height, Mint);
             menuButton = ui.Text(button, "Menu action label", "", 160, 32, 293, 50, 26, Ink);
             AutoSize(menuButton, 20);
+            var games = Sticker(card, "Game selection", 295, 381.5f, 240, 41, Lilac);
+            ui.Text(games, "Game selection label", "All games", 120, 20.5f, 225, 34, 20, Ink);
             menu.gameObject.SetActive(false);
-            Select(Article.A);
             ResetFeedback();
         }
 
@@ -118,7 +132,8 @@ namespace WordQuest.Meadow
             {
                 lastRound = trail.Round;
                 roundName = trail.RoundTitle;
-                level.text = "Level " + lastRound + "  •  " + roundName;
+                level.text = trail.Game.Title + "  •  Level " + lastRound;
+                isArticleLesson = trail.Game.Id == "articles";
                 ResetFeedback();
             }
             int remaining = trail.Pending + trail.Active.Count;
@@ -140,48 +155,83 @@ namespace WordQuest.Meadow
             }
         }
 
-        public void Select(Article article)
+        public void SetChoices(System.Collections.Generic.IReadOnlyList<Article> options)
         {
-            first.Select(article == Article.A);
-            second.Select(article == Article.An);
+            choiceCount = options.Count;
+            for (int i = 0; i < choices.Length; i++)
+            {
+                var choice = choices[i];
+                choice.Root.gameObject.SetActive(i < choiceCount);
+                if (i >= choiceCount) continue;
+                TrailView.Place(choice.Root, ChoicePosition(i));
+                choice.Label.text = GrammarCatalog.Label(options[i]);
+            }
+            Select(0);
+        }
+
+        private Vector2 ChoicePosition(int index) => choiceCount == 2
+            ? (index == 0 ? FirstChoice : SecondChoice)
+            : new Vector2(89f + index * 116f, FirstChoice.y);
+
+        public int ChoiceAt(Vector2 point)
+        {
+            for (int i = 0; i < choiceCount; i++)
+                if ((point - ChoicePosition(i)).sqrMagnitude <= ChoiceRadius * ChoiceRadius) return i;
+            return -1;
+        }
+
+        public void Select(int index)
+        {
+            for (int i = 0; i < choiceCount; i++) choices[i].Select(i == index);
+        }
+
+        public void Preview(string text)
+        {
+            promptPanel.gameObject.SetActive(!string.IsNullOrEmpty(text));
+            if (text != null) fullPrompt.text = text;
         }
 
         public void ResetFeedback()
         {
-            feedback.text = "Aim at a word, then left-click!";
+            feedback.text = isArticleLesson ? "Aim at a word, then left-click!" : "Point at a ball to read it. Then choose and shoot!";
         }
 
-        public void Feedback(bool correct, int streak)
+        public void Feedback(bool correct, int streak, Article answer)
         {
-            feedback.text = correct ? (streak > 1 ? streak + " in a row! Nice listening!" : "You found a match!")
-                : "Listen again. A new word joined the trail.";
+            feedback.text = correct ? (streak > 1 ? streak + " in a row! Nice work!" : "You found a match!")
+                : "Try " + GrammarCatalog.Label(answer) + ". A new ball joined the trail.";
         }
 
         public void EscapeFeedback() => feedback.text = "A word reached the tunnel. Keep going!";
 
-        public void Menu(ArticlePhase phase, int score, int cleared, int round, int remainingHearts)
+        public void Menu(ArticlePhase phase, ArticleTrail trail)
         {
             menu.gameObject.SetActive(phase != ArticlePhase.Playing);
             if (phase == ArticlePhase.Playing) return;
             menu.SetAsLastSibling();
-            string current = "Level " + round + " of " + ArticleVocabulary.RoundCount;
+            Preview(null);
+            int round = trail.Round;
+            int score = trail.Score;
+            string current = "Level " + round + " of " + trail.Game.Levels.Count;
             menuScore.text = current + "   •   " + score + " points";
             switch (phase)
             {
                 case ArticlePhase.Paused:
                     menuTitle.text = "Paused";
-                    menuMessage.text = "Left-click to shoot. Right-click to switch.\nAim at a word and press L to hear it.";
+                    menuMessage.text = isArticleLesson
+                        ? "Left-click to shoot. Right-click to switch.\nAim at a word and press L to hear it."
+                        : "Point to read a prompt. Left-click to shoot.\nRight-click to switch answers.";
                     menuButton.text = "Keep playing";
                     break;
                 case ArticlePhase.RoundClear:
                     menuTitle.text = "Victory!";
-                    string nextName = ArticleVocabulary.GetLevel(round + 1).Title;
+                    string nextName = trail.Game.Levels[round].Title;
                     menuMessage.text = "Level " + round + " complete!\nNext up is " + nextName + ".";
                     menuButton.text = "Play Level " + (round + 1);
                     break;
                 case ArticlePhase.Won:
                     menuTitle.text = "Final Victory!";
-                    menuMessage.text = "You finished all " + ArticleVocabulary.RoundCount + " levels with Pip.";
+                    menuMessage.text = "You finished all " + trail.Game.Levels.Count + " levels with Pip.";
                     menuButton.text = "Play again";
                     break;
                 case ArticlePhase.TimeUp:
@@ -202,6 +252,8 @@ namespace WordQuest.Meadow
         public static bool SelectAAt(Vector2 point) => (point - FirstChoice).sqrMagnitude <= ChoiceRadius * ChoiceRadius;
         public static bool SelectAnAt(Vector2 point) => (point - SecondChoice).sqrMagnitude <= ChoiceRadius * ChoiceRadius;
 
+        public static bool GamesAt(Vector2 point) => GamesBounds.Contains(point);
+
         private Choice MakeChoice(Transform parent, Vector2 centre, string article, Color face, Color underside)
         {
             var root = TrailView.Rect(parent, article + " selector", centre.x, centre.y, 106, 106);
@@ -213,13 +265,15 @@ namespace WordQuest.Meadow
             var gleam = Shape(root, "Glint", ArticleHudShape.Form.Disc, 34, 24, 24, 8, Milk);
             gleam.rectTransform.localEulerAngles = new Vector3(0, 0, 28);
             Shape(root, "Glint dot", ArticleHudShape.Form.Disc, 48, 18, 6, 5, Milk);
-            ui.Text(root, "Article", article, 53, 54, 82, 62, 43, Ink);
+            var label = ui.Text(root, "Answer", article, 53, 54, 81, 56, 34, Ink);
+            label.textWrappingMode = TextWrappingModes.Normal;
+            AutoSize(label, 14);
             var check = Shape(root, "Selected checkmark", ArticleHudShape.Form.Disc, 90, 18, 24, 24, Ink).rectTransform;
             var shortStroke = Shape(check, "Check left", ArticleHudShape.Form.Panel, 8.4f, 13.6f, 4, 8, Milk);
             shortStroke.rectTransform.localEulerAngles = new Vector3(0, 0, 44);
             var longStroke = Shape(check, "Check right", ArticleHudShape.Form.Panel, 14.1f, 11.7f, 4, 12, Milk);
             longStroke.rectTransform.localEulerAngles = new Vector3(0, 0, -44);
-            return new Choice { Ring = ring, Check = check };
+            return new Choice { Root = root, Ring = ring, Check = check, Label = label };
         }
 
         private TextMeshProUGUI Text(Transform parent, string name, string value, float left, float y,

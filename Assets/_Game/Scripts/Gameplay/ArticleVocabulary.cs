@@ -9,14 +9,16 @@ namespace WordQuest.Meadow
         public string Noun { get; }
         public Article Expected { get; }
         public string VoiceKey { get; }
+        public string CardLabel { get; }
         public string WordFileName => VoiceKey + "Word.wav";
         public string PhraseFileName => VoiceKey + "Phrase.wav";
 
-        internal ArticleVocabularyEntry(string noun, Article expected, string voiceKey)
+        internal ArticleVocabularyEntry(string noun, Article expected, string voiceKey, string cardLabel = null)
         {
             Noun = noun;
             Expected = expected;
             VoiceKey = voiceKey;
+            CardLabel = cardLabel ?? noun;
         }
     }
 
@@ -26,13 +28,21 @@ namespace WordQuest.Meadow
         public string LearningCue { get; }
         public float SpeedMultiplier { get; }
         public IReadOnlyList<ArticleVocabularyEntry> Words { get; }
+        public IReadOnlyList<Article> Options { get; }
+        public IReadOnlyList<ArticleVocabularyEntry> Penalties { get; }
 
         internal ArticleLevel(string title, string learningCue, float speedMultiplier, params ArticleVocabularyEntry[] words)
+            : this(title, learningCue, speedMultiplier, new[] { Article.A, Article.An }, words, null) { }
+
+        internal ArticleLevel(string title, string learningCue, float speedMultiplier, Article[] options,
+            ArticleVocabularyEntry[] words, ArticleVocabularyEntry[] penalties)
         {
             Title = title;
             LearningCue = learningCue;
             SpeedMultiplier = speedMultiplier;
             Words = Array.AsReadOnly(words);
+            Options = Array.AsReadOnly(options);
+            Penalties = penalties == null ? null : Array.AsReadOnly(penalties);
         }
     }
 
@@ -87,6 +97,18 @@ namespace WordQuest.Meadow
             new ArticleVocabularyEntry("onion", Article.An, "Onion"),
             new ArticleVocabularyEntry("hat", Article.A, "Hat")
         });
+
+        private static readonly IReadOnlyList<ArticleVocabularyEntry> SecondPenalties =
+            Array.AsReadOnly(new[] { PenaltyPool[2], PenaltyPool[3], PenaltyPool[4], PenaltyPool[5] });
+        private static readonly IReadOnlyList<ArticleVocabularyEntry> ThirdPenalties =
+            Array.AsReadOnly(new[] { PenaltyPool[6], PenaltyPool[7], PenaltyPool[8], PenaltyPool[0] });
+
+        public static IReadOnlyList<ArticleVocabularyEntry> PenaltiesForRound(int round)
+        {
+            if (round == 2) return SecondPenalties;
+            if (round == 3) return ThirdPenalties;
+            return PenaltyPool;
+        }
 
         public static int RoundCount => Levels.Length;
         public static IReadOnlyList<ArticleVocabularyEntry> All { get; } =

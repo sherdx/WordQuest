@@ -9,6 +9,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using UnityEngine.UI;
 using WordQuest.Meadow;
 
 namespace WordQuest.Tests
@@ -18,6 +19,8 @@ namespace WordQuest.Tests
         private Mouse mouse;
         private Keyboard keyboard;
         private ArticleGame game;
+        private string[] progressKeys;
+        private int[] savedProgress;
         private InputSettings.BackgroundBehavior background;
 #if UNITY_EDITOR
         private InputSettings.EditorInputBehaviorInPlayMode editorRouting;
@@ -26,6 +29,9 @@ namespace WordQuest.Tests
         [UnitySetUp]
         public IEnumerator OpenArticleTrail()
         {
+            progressKeys = GrammarCatalog.Games.Select(x => "wordquest.grammar." + x.Id + ".completed").ToArray();
+            savedProgress = progressKeys.Select(key => PlayerPrefs.GetInt(key, -1)).ToArray();
+            foreach (var key in progressKeys) PlayerPrefs.DeleteKey(key);
             background = InputSystem.settings.backgroundBehavior;
             InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
 #if UNITY_EDITOR
@@ -44,6 +50,12 @@ namespace WordQuest.Tests
         [UnityTearDown]
         public IEnumerator RestoreInput()
         {
+            for (int i = 0; i < progressKeys.Length; i++)
+            {
+                if (savedProgress[i] < 0) PlayerPrefs.DeleteKey(progressKeys[i]);
+                else PlayerPrefs.SetInt(progressKeys[i], savedProgress[i]);
+            }
+            PlayerPrefs.Save();
             if (mouse != null && mouse.added) InputSystem.RemoveDevice(mouse);
             if (keyboard != null && keyboard.added) InputSystem.RemoveDevice(keyboard);
             InputSystem.settings.backgroundBehavior = background;
@@ -107,7 +119,9 @@ namespace WordQuest.Tests
 
         private IEnumerator Shoot(ArticleWord word, Article choice)
         {
-            yield return Press(choice == Article.A ? Key.Digit1 : Key.Digit2);
+            int index = game.Session.Options.ToList().IndexOf(choice);
+            var keys = new[] { Key.Digit1, Key.Digit2, Key.Digit3, Key.Digit4 };
+            yield return Press(keys[index]);
             Assert.That(game.Selected, Is.EqualTo(choice));
             yield return Click(ArticleRoad.Position(word.Distance));
         }
@@ -122,7 +136,7 @@ namespace WordQuest.Tests
             Assert.That(trail.Score, Is.EqualTo(score + 100 + 25 * Math.Min(streak, 4)));
             Assert.That(trail.Streak, Is.EqualTo(streak + 1));
             Assert.That(trail.RemainingHearts, Is.EqualTo(hearts));
-            CheckSpeech(word, true);
+            if (trail.Game.Id == "articles") CheckSpeech(word, true);
         }
 
         private IEnumerator AnswerIncorrectly()
@@ -131,7 +145,7 @@ namespace WordQuest.Tests
             var word = NearestWord();
             int score = trail.Score, cleared = trail.Cleared, hearts = trail.RemainingHearts;
             int pendingAndActive = trail.Pending + trail.Active.Count, penalties = trail.RoundPenaltyWords;
-            yield return Shoot(word, word.Expected == Article.A ? Article.An : Article.A);
+            yield return Shoot(word, trail.Options.First(x => x != word.Expected));
             yield return Await(() => trail.RemainingHearts != hearts, "Wrong shot did not hit " + word.Noun);
             Assert.That(trail.RemainingHearts, Is.EqualTo(hearts - 1));
             Assert.That(trail.Active.Any(item => item.Id == word.Id), Is.True, "Wrong answer removed the word");
@@ -140,11 +154,11 @@ namespace WordQuest.Tests
             Assert.That(trail.Score, Is.EqualTo(score));
             Assert.That(trail.Cleared, Is.EqualTo(cleared));
             Assert.That(trail.Streak, Is.Zero);
-            CheckSpeech(word, false);
+            if (trail.Game.Id == "articles") CheckSpeech(word, false);
             if (hearts > 1)
             {
                 Assert.That(trail.Phase, Is.EqualTo(ArticlePhase.Playing));
-                Assert.That(VisibleText("Field feedback").text, Does.StartWith("Listen again").IgnoreCase);
+                Assert.That(VisibleText("Field feedback").text, Does.StartWith("Try " + GrammarCatalog.Label(word.Expected)).IgnoreCase);
                 string answer = (word.Expected == Article.A ? "a " : "an ") + word.Noun;
                 foreach (var label in game.GetComponentsInChildren<TMP_Text>())
                     Assert.That(label.text, Does.Not.Contain(answer).IgnoreCase, "Answer revealed by " + label.name);
@@ -181,6 +195,63 @@ namespace WordQuest.Tests
             Assert.That(VisibleText("Menu heading").text, Is.EqualTo("Victory!"));
             yield return Click(new Vector2(640f, 480f));
             Assert.That(game.Session.Phase, Is.EqualTo(ArticlePhase.Playing));
+        }
+
+        [UnityTest, Timeout(140000)]
+        public IEnumerator EachNewTopicCanBeSelectedAndItsThreeLevelsClearedWithShots()
+        {
+            for (int topic = 1; topic < GrammarCatalog.Games.Count; topic++)
+            {
+                var rules = GrammarCatalog.Games[topic];
+                GrammarProgress.ShowMenu();
+                yield return Await(() => SceneManager.GetActiveScene().name == "GardenMenu", "Game menu did not open");
+                yield return null;
+                var topicButton = UnityEngine.Object.FindObjectsByType<Button>(FindObjectsSortMode.None)
+                    .Single(button => button.name == rules.Title);
+                topicButton.onClick.Invoke();
+                var start = UnityEngine.Object.FindObjectsByType<Button>(FindObjectsSortMode.None)
+                    .Single(button => button.name == "Play");
+                Assert.That(start.transform.parent.name, Is.EqualTo("Level 1"));
+                start.onClick.Invoke();
+                yield return Await(() => SceneManager.GetActiveScene().name == "ArticleTrail", "Topic did not start");
+                game = UnityEngine.Object.FindFirstObjectByType<ArticleGame>();
+                Assert.That(game.Session.Game, Is.SameAs(rules));
+                for (int level = 1; level <= 3; level++)
+                {
+                    var trail = game.Session;
+                    Assert.That(trail.Round, Is.EqualTo(level));
+                    Assert.That(trail.RemainingHearts, Is.EqualTo(5));
+                    if (rules.Id == "places" && level == 1)
+                    {
+                        var word = trail.Active[0];
+                        var board = ArticleRoad.Position(word.Distance);
+                        float scale = Mathf.Min(Screen.width / 1280f, Screen.height / 720f);
+                        var pointer = new Vector2(Screen.width * .5f + (board.x - 640f) * scale,
+                            Screen.height * .5f - (board.y - 360f) * scale);
+                        InputSystem.QueueStateEvent(mouse, new MouseState { position = pointer });
+                        yield return Await(() => VisibleText("Complete prompt")?.text == word.Noun,
+                            "Pointing at a place ball did not reveal its full prompt");
+                        yield return Click(new Vector2(151f, 601f));
+                        Assert.That(VisibleText("Complete prompt").text, Is.EqualTo(word.Noun));
+                    }
+                    var matched = new List<string>();
+                    yield return ClearWords(trail.RoundTotal, matched);
+                    CollectionAssert.AreEquivalent(rules.Levels[level - 1].Words.Select(word => word.Noun), matched);
+                    if (level < 3)
+                    {
+                        yield return AdvanceFromVictory();
+                        Assert.That(GrammarProgress.IsUnlocked(rules, level + 1), Is.True);
+                    }
+                    else
+                    {
+                        yield return Await(() => SceneManager.GetActiveScene().name == "WinnerScene", "Winner did not open");
+                        Assert.That(GrammarProgress.Completed(rules), Is.EqualTo(3));
+                        Assert.That(UnityEngine.Object.FindObjectsByType<Button>(FindObjectsSortMode.None)
+                            .Any(button => button.name == "All games"), Is.True);
+                    }
+                }
+            }
+            Assert.That(GrammarProgress.Completed(GrammarCatalog.Games[0]), Is.Zero);
         }
 
         [UnityTest]
@@ -268,7 +339,7 @@ namespace WordQuest.Tests
             Assert.That(game.Selected, Is.EqualTo(Article.A));
             Assert.That(game.LastHeard, Is.Null.Or.Empty);
             yield return Press(Key.L);
-            CheckSpeech(word, false);
+            if (trail.Game.Id == "articles") CheckSpeech(word, false);
             Assert.That(trail.RemainingHearts, Is.EqualTo(5));
             Assert.That(trail.RoundCleared, Is.Zero);
             yield return Click(new Vector2(295f, 601f));
@@ -288,7 +359,7 @@ namespace WordQuest.Tests
         }
 
         [UnityTest]
-        public IEnumerator WrongAnswerAddsPoolWordAndVictoryCarriesRemainingHearts()
+        public IEnumerator WrongAnswerAddsPoolWordAndNextLevelStartsWithFiveHearts()
         {
             var trail = game.Session;
             yield return AnswerIncorrectly();
@@ -310,7 +381,7 @@ namespace WordQuest.Tests
             yield return AdvanceFromVictory();
             Assert.That(trail.Round, Is.EqualTo(2));
             Assert.That(trail.RoundPenaltyWords, Is.Zero);
-            Assert.That(trail.RemainingHearts, Is.EqualTo(4));
+            Assert.That(trail.RemainingHearts, Is.EqualTo(5));
         }
 
         [UnityTest]
