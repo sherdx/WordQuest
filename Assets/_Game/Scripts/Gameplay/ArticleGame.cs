@@ -35,7 +35,7 @@ namespace WordQuest.Meadow
         [SerializeField] private ArticleCardView cardPrefab;
         [SerializeField] private VocabularyEntry[] vocabulary;
 
-        private ArticleTrail trail;
+        private readonly ArticleTrail trail = new ArticleTrail();
         private readonly Dictionary<string, VocabularyEntry> dictionary = new Dictionary<string, VocabularyEntry>();
         private readonly List<Target> targets = new List<Target>();
         private static readonly Vector2 Origin = new Vector2(634, 576);
@@ -57,8 +57,6 @@ namespace WordQuest.Meadow
         private MeadowChimes chimes;
         private Vector2 aim;
         private Article selected;
-        private int selectedIndex;
-        private int previewId = -1;
         private float recoil, celebration;
         private int lastWidth, lastHeight;
         private Vector2 previousPointer;
@@ -71,7 +69,6 @@ namespace WordQuest.Meadow
 
         private void Awake()
         {
-            trail = GrammarProgress.CreateTrail();
             foreach (var entry in vocabulary) dictionary.Add(entry.noun, entry);
             chimes = GetComponent<MeadowChimes>();
             var ui = new TrailView(font, null, null);
@@ -87,13 +84,6 @@ namespace WordQuest.Meadow
             loadedText = ui.Text(loaded.transform,"Chamber marking","A",32.5f,32.5f,60,48,31,Cream);
             flying = TrailView.Image(board,"Flying article",specimenGlass[0],0,0,42,42);
             flyingText = ui.Text(flying.transform,"Seed marking","A",21,21,40,33,19,Cream);
-            foreach (var label in new[] { loadedText, flyingText })
-            {
-                label.enableAutoSizing = true;
-                label.fontSizeMin = 8;
-                label.fontSizeMax = label.fontSize;
-                label.textWrappingMode = TextWrappingModes.Normal;
-            }
             flying.gameObject.SetActive(false);
             for (int i = 0; i < sparks.Length; i++)
             {
@@ -124,19 +114,17 @@ namespace WordQuest.Meadow
             celebration = 0;
             menuVisible = false;
             pointerReady = false;
-            previewId = -1;
-            hud.Preview(null);
-            hud.SetChoices(trail.Options);
+            selected = Article.A;
             aim = Origin + Vector2.down * 360;
-            hud.Menu(ArticlePhase.Playing,trail);
+            hud.Menu(ArticlePhase.Playing,trail.Score,trail.Cleared,trail.Round,trail.RemainingHearts);
             hud.Refresh(trail);
             hud.ResetFeedback();
             burstRemaining = 0;
             foreach (var spark in sparks) spark.gameObject.SetActive(false);
             SyncTargets(0);
-            Choose(0);
+            Choose(Article.A);
             DrawLauncher(0);
-            Debug.Log("ARTICLE ROUND "+trail.Round+" READY score="+trail.Score+" game="+trail.Game.Id);
+            Debug.Log("ARTICLE ROUND "+trail.Round+" READY score="+trail.Score);
         }
 
         private void Update()
@@ -157,14 +145,6 @@ namespace WordQuest.Meadow
                     return;
                 }
                 if (trail.Phase == ArticlePhase.Won) return;
-                if (click && ArticleHud.GamesAt(pointer))
-                {
-                    StopShot();
-                    menuVisible = false;
-                    enabled = false;
-                    GrammarProgress.ShowMenu();
-                    return;
-                }
                 bool escape = keys != null && keys.escapeKey.wasPressedThisFrame && trail.Phase == ArticlePhase.Paused;
                 if (escape || enter || (click && ArticleHud.ActionAt(pointer))) Advance();
                 return;
@@ -177,20 +157,14 @@ namespace WordQuest.Meadow
             }
             if (keys != null)
             {
-                if (keys.digit1Key.wasPressedThisFrame) Choose(0);
-                if (keys.digit2Key.wasPressedThisFrame) Choose(1);
-                if (keys.digit3Key.wasPressedThisFrame) Choose(2);
-                if (keys.digit4Key.wasPressedThisFrame) Choose(3);
-                if (keys.spaceKey.wasPressedThisFrame) CycleChoice();
+                if (keys.digit1Key.wasPressedThisFrame) Choose(Article.A);
+                if (keys.digit2Key.wasPressedThisFrame) Choose(Article.An);
+                if (keys.spaceKey.wasPressedThisFrame) Choose(selected == Article.A ? Article.An : Article.A);
             }
-            if (click)
+            if (click && (ArticleHud.SelectAAt(pointer) || ArticleHud.SelectAnAt(pointer)))
             {
-                int choice = hud.ChoiceAt(pointer);
-                if (choice >= 0)
-                {
-                    Choose(choice);
-                    click = false;
-                }
+                Choose(ArticleHud.SelectAAt(pointer) ? Article.A : Article.An);
+                click = false;
             }
             bool onField = pointer.x >= 0 && pointer.x <= 1280 && pointer.y > 104 && pointer.y < 526;
             if (onField && mouse != null && (click || (pointerReady && (pointer-previousPointer).sqrMagnitude > .01f && mouse.delta.ReadValue().sqrMagnitude > .001f))) aim = pointer;
@@ -206,16 +180,20 @@ namespace WordQuest.Meadow
                     aim = Origin + new Vector2(Mathf.Sin(radians),-Mathf.Cos(radians))*475;
                 }
             }
-            if (mouse != null && mouse.rightButton.wasPressedThisFrame) CycleChoice();
-            var focused = onField ? FindTarget(pointer) : null;
-            var reading = focused ?? CurrentReadingTarget();
-            int nextPreview = reading?.Id ?? -1;
-            if (previewId != nextPreview)
+            if (mouse != null && mouse.rightButton.wasPressedThisFrame)
+                Choose(selected == Article.A ? Article.An : Article.A);
+            if (keys != null && keys.lKey.wasPressedThisFrame && onField)
             {
-                previewId = nextPreview;
-                hud.Preview(reading != null && reading.CardLabel != reading.Noun ? reading.Noun : null);
+                foreach (var target in targets)
+                {
+                    var offset = pointer - ArticleRoad.Position(target.Word.Distance);
+                    if (offset.sqrMagnitude <= ArticleCardView.Radius*ArticleCardView.Radius)
+                    {
+                        Speak(target.Word.Noun, false);
+                        break;
+                    }
+                }
             }
-            if (focused != null && keys != null && keys.lKey.wasPressedThisFrame) Speak(focused.Noun, false);
             if ((enter || (click && onField)) && !projectile) Fire();
             if (clock.Tick(dt))
             {
@@ -247,37 +225,6 @@ namespace WordQuest.Meadow
             hud.Refresh(trail);
         }
 
-        private ArticleWord CurrentReadingTarget()
-        {
-            ArticleWord nearest = null;
-            float best = float.PositiveInfinity;
-            foreach (var target in targets)
-            {
-                var word = target.Word;
-                if (word.CardLabel == word.Noun) continue;
-                if (word.Id == previewId) return word;
-                float squared = (Origin - ArticleRoad.Position(word.Distance)).sqrMagnitude;
-                if (squared >= best) continue;
-                nearest = word;
-                best = squared;
-            }
-            return nearest;
-        }
-
-        private ArticleWord FindTarget(Vector2 point)
-        {
-            ArticleWord nearest = null;
-            float best = ArticleCardView.Radius * ArticleCardView.Radius;
-            foreach (var target in targets)
-            {
-                float squared = (point - ArticleRoad.Position(target.Word.Distance)).sqrMagnitude;
-                if (squared > best) continue;
-                nearest = target.Word;
-                best = squared;
-            }
-            return nearest;
-        }
-
         private Vector2 ToBoard(Vector2 screen)
         {
             RectTransformUtility.ScreenPointToLocalPointInRectangle(board,screen,null,out var local);
@@ -304,9 +251,8 @@ namespace WordQuest.Meadow
                 if (view == null)
                 {
                     view = new Target { Word=word, Card=Instantiate(cardPrefab,cardLayer,false), Collider=Instantiate(targetPrefab,transform) };
-                    var clue = trail.Game.Id == "articles" && trail.Round == 1 && dictionary.TryGetValue(word.Noun, out var entry)
-                        ? entry.pictureClue : null;
-                    view.Card.Bind(word.CardLabel,specimenGlass[(word.Id - 1) % specimenGlass.Length],clue);
+                    var clue = trail.Round == 1 ? dictionary[word.Noun].pictureClue : null;
+                    view.Card.Bind(word.Noun,specimenGlass[(word.Id - 1) % specimenGlass.Length],clue);
                     view.Collider.Set(word.Id,ArticleRoad.ToWorld(pos));
                     targets.Add(view);
                     Debug.Log("ARTICLE SPAWN "+word.Noun+" id="+word.Id+" x="+Mathf.RoundToInt(pos.x)+" y="+Mathf.RoundToInt(pos.y));
@@ -329,17 +275,13 @@ namespace WordQuest.Meadow
             Destroy(target.Card.gameObject);
         }
 
-        private void CycleChoice() => Choose((selectedIndex + 1) % trail.Options.Count);
-
-        private void Choose(int index)
+        private void Choose(Article value)
         {
-            if (index >= trail.Options.Count) return;
-            selectedIndex = index;
-            selected = trail.Options[index];
-            Debug.Log("ARTICLE SELECT " + selected);
-            loaded.sprite = specimenGlass[index];
-            loadedText.text = GrammarCatalog.Label(selected);
-            hud.Select(index);
+            selected = value;
+            Debug.Log("ARTICLE SELECT " + value);
+            loaded.sprite = specimenGlass[value == Article.A ? 0 : 1];
+            loadedText.text = value == Article.A ? "A" : "An";
+            hud.Select(value);
             hud.Refresh(trail);
         }
 
@@ -348,7 +290,7 @@ namespace WordQuest.Meadow
             trail.StartShot();
             var direction = (aim-Origin).normalized;
             var start = Origin+direction*99;
-            projectile = Instantiate(selectedIndex == 0 ? projectileA : projectileAn, transform);
+            projectile = Instantiate(selected == Article.A ? projectileA : projectileAn, transform);
             projectile.Launch(ArticleRoad.ToWorld(start), new Vector2(direction.x,-direction.y), selected);
             flying.sprite = loaded.sprite;
             flyingText.text = loadedText.text;
@@ -385,7 +327,7 @@ namespace WordQuest.Meadow
             Speak(word.Noun,correct);
             celebration = correct ? .85f : 1.6f;
             hud.Refresh(trail);
-            hud.Feedback(correct,trail.Streak,word.Expected);
+            hud.Feedback(correct,trail.Streak);
             if (correct)
             {
                 burstOrigin = ArticleRoad.Position(word.Distance);
@@ -402,7 +344,7 @@ namespace WordQuest.Meadow
 
         private void Speak(string noun,bool phrase)
         {
-            if (trail.Game.Id != "articles" || !dictionary.TryGetValue(noun, out var item)) return;
+            var item = dictionary[noun];
             LastHeard = noun;
             speech.clip = phrase ? item.phraseAudio : item.wordAudio;
             speech.Play();
@@ -455,11 +397,9 @@ namespace WordQuest.Meadow
         private void ShowMenu()
         {
             menuVisible = true;
-            if (trail.Phase == ArticlePhase.RoundClear || trail.Phase == ArticlePhase.Won)
-                GrammarProgress.MarkComplete(trail.Game, trail.Round);
             if (trail.Phase == ArticlePhase.Won)
             {
-                StartCoroutine(GardenWinner.Open(gameObject.scene, trail.Game.Title, trail.Score, trail.Cleared, trail.RemainingHearts));
+                StartCoroutine(GardenWinner.Open(gameObject.scene, trail.Score, trail.Cleared, trail.RemainingHearts));
                 return;
             }
             if (trail.Phase == ArticlePhase.Paused)
@@ -470,7 +410,7 @@ namespace WordQuest.Meadow
             }
             pipAnimator.enabled = false;
             hud.Refresh(trail);
-            hud.Menu(trail.Phase,trail);
+            hud.Menu(trail.Phase,trail.Score,trail.Cleared,trail.Round,trail.RemainingHearts);
             Debug.Log("ARTICLE MENU "+trail.Phase+" score="+trail.Score);
         }
 
@@ -481,12 +421,11 @@ namespace WordQuest.Meadow
             if (resume)
             {
                 menuVisible = false;
-                previewId = -1;
                 speech.UnPause();
                 music.UnPause();
                 pipAnimator.enabled = true;
                 if (projectile) projectile.PauseFlight(false);
-                hud.Menu(ArticlePhase.Playing,trail);
+                hud.Menu(ArticlePhase.Playing,trail.Score,trail.Cleared,trail.Round,trail.RemainingHearts);
             }
             else BeginRound();
         }

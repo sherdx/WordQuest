@@ -1,14 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace WordQuest.Meadow
 {
-    public enum Article
-    {
-        A, An, Singular, Plural, He, She, It, They, I, You, We,
-        In, On, Under, Behind, NextTo, Between, InFrontOf, Am, Is, Are
-    }
+    public enum Article { A, An }
     public enum ArticlePhase { Playing, Paused, RoundClear, Won, Escaped, TimeUp }
     public enum ArticleHit { Ignore, Correct, Wrong }
 
@@ -17,7 +12,6 @@ namespace WordQuest.Meadow
         public int Id { get; }
         public string Noun { get; }
         public Article Expected { get; }
-        public string CardLabel { get; }
         public float Distance { get; internal set; }
 
         internal ArticleWord(int id, ArticleVocabularyEntry entry, float distance)
@@ -25,7 +19,6 @@ namespace WordQuest.Meadow
             Id = id;
             Noun = entry.Noun;
             Expected = entry.Expected;
-            CardLabel = entry.CardLabel;
             Distance = distance;
         }
     }
@@ -44,13 +37,11 @@ namespace WordQuest.Meadow
         private readonly Queue<ArticleVocabularyEntry> queue = new Queue<ArticleVocabularyEntry>();
         private int nextId;
         private int penaltyIndex;
+        private int penaltyCheckpoint;
         private int scoreCheckpoint;
         private int clearedCheckpoint;
         private float spawnDelay;
         private ArticleLevel level;
-        public GrammarGame Game { get; }
-        public IReadOnlyList<Article> Options => level.Options;
-        public IReadOnlyList<ArticleVocabularyEntry> Penalties => level.Penalties ?? ArticleVocabulary.PenaltiesForRound(Round);
 
         public float BaseSpeed { get; }
         public float CurrentSpeed => BaseSpeed * level.SpeedMultiplier;
@@ -72,26 +63,19 @@ namespace WordQuest.Meadow
         public ArticlePhase Phase { get; private set; }
 
         public ArticleTrail(float baseSpeed = 7f)
-            : this(GrammarCatalog.Games[0], 1, baseSpeed) { }
-
-        public ArticleTrail(GrammarGame game, int startingLevel = 1, float baseSpeed = 7f)
         {
-            Game = game ?? throw new ArgumentNullException(nameof(game));
-            if (startingLevel < 1 || startingLevel > Game.Levels.Count)
-                throw new ArgumentOutOfRangeException(nameof(startingLevel));
             if (baseSpeed <= 0f || float.IsNaN(baseSpeed) || float.IsInfinity(baseSpeed))
                 throw new ArgumentOutOfRangeException(nameof(baseSpeed));
             BaseSpeed = baseSpeed;
             Active = words.AsReadOnly();
             RemainingHearts = StartingHearts;
-            Begin(startingLevel);
+            Begin(1);
         }
 
         private void Begin(int round)
         {
             Round = round;
-            level = Game.Levels[round - 1];
-            RemainingHearts = StartingHearts;
+            level = ArticleVocabulary.GetLevel(round);
             words.Clear();
             queue.Clear();
             foreach (var entry in level.Words)
@@ -100,7 +84,7 @@ namespace WordQuest.Meadow
                 Spawn(ArticleRoad.OpeningDistance(marker));
             scoreCheckpoint = Score;
             clearedCheckpoint = Cleared;
-            penaltyIndex = 0;
+            penaltyCheckpoint = penaltyIndex;
             spawnDelay = SpawnInterval;
             RoundPenaltyWords = 0;
             RoundEscaped = 0;
@@ -178,12 +162,12 @@ namespace WordQuest.Meadow
                 spawnDelay = SpawnInterval;
                 return;
             }
-            Phase = Round == Game.Levels.Count ? ArticlePhase.Won : ArticlePhase.RoundClear;
+            Phase = Round == ArticleVocabulary.RoundCount ? ArticlePhase.Won : ArticlePhase.RoundClear;
         }
 
         public ArticleHit Hit(int id, Article shot)
         {
-            if (Phase != ArticlePhase.Playing || !Options.Contains(shot))
+            if (Phase != ArticlePhase.Playing || (shot != Article.A && shot != Article.An))
                 return ArticleHit.Ignore;
             for (int i = 0; i < words.Count; i++)
             {
@@ -191,7 +175,7 @@ namespace WordQuest.Meadow
                 if (word.Id != id) continue;
                 if (word.Expected != shot)
                 {
-                    var pool = Penalties;
+                    var pool = ArticleVocabulary.PenaltyPool;
                     int slot = words.Count;
                     float distance = words[slot - 1].Distance - MinimumSpacing;
                     if (distance < 0)
@@ -245,6 +229,7 @@ namespace WordQuest.Meadow
                 case ArticlePhase.Escaped:
                     Score = scoreCheckpoint;
                     Cleared = clearedCheckpoint;
+                    penaltyIndex = penaltyCheckpoint;
                     RemainingHearts = StartingHearts;
                     Begin(Round);
                     break;

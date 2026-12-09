@@ -15,7 +15,6 @@ namespace WordQuest.Editor
 {
     public static class GardenCourseSetup
     {
-        private const string MenuPath = "Assets/_Game/Scenes/GardenMenu.unity";
         private const string WinnerPath = "Assets/_Game/Scenes/WinnerScene.unity";
         private static TMP_FontAsset Font => ArticleSceneSetup.GardenFont();
         private static Sprite Art(string name) => AssetDatabase.LoadAssetAtPath<Sprite>("Assets/_Game/Art/WordGarden/" + name + ".png");
@@ -30,11 +29,9 @@ namespace WordQuest.Editor
             if (!game.GetComponentInChildren<RoundClock>(true)) PrepareGarden(game);
             EditorSceneManager.SaveScene(scene);
             if (!AssetDatabase.LoadAssetAtPath<SceneAsset>(WinnerPath)) PrepareWinner();
-            if (!AssetDatabase.LoadAssetAtPath<SceneAsset>(MenuPath)) PrepareMenu();
-            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(MenuPath, true),
-                new EditorBuildSettingsScene(ArticleSceneSetup.ScenePath, true),
+            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ArticleSceneSetup.ScenePath, true),
                 new EditorBuildSettingsScene(WinnerPath, true) }.Concat(EditorBuildSettings.scenes.Where(
-                s => s.path != MenuPath && s.path != ArticleSceneSetup.ScenePath && s.path != WinnerPath)).ToArray();
+                s => s.path != ArticleSceneSetup.ScenePath && s.path != WinnerPath)).ToArray();
             EditorSceneManager.OpenScene(ArticleSceneSetup.ScenePath);
             AssetDatabase.SaveAssets();
             Debug.Log("WORDQUEST_HCI_SCENES_READY");
@@ -159,23 +156,6 @@ namespace WordQuest.Editor
             AnimationUtility.SetAnimationClipSettings(clip,settings);
             AssetDatabase.CreateAsset(clip,prefix + ".anim");
             return AnimatorController.CreateAnimatorControllerAtPathWithClip(prefix + ".controller",clip);
-        }
-
-        private static void PrepareMenu()
-        {
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene);
-            var camera = new GameObject("Garden camera", typeof(Camera), typeof(AudioListener)).GetComponent<Camera>();
-            camera.orthographic = true;
-            camera.transform.position = new Vector3(0f, 0f, -10f);
-            camera.clearFlags = CameraClearFlags.SolidColor;
-            camera.backgroundColor = new Color32(31, 50, 49, 255);
-            var canvas = CanvasUnder(null);
-            var menu = canvas.gameObject.AddComponent<GardenMenu>();
-            Set(menu, "garden", Art("GardenDay"));
-            Set(menu, "pip", Art("Pip"));
-            Set(menu, "font", Font);
-            new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule));
-            EditorSceneManager.SaveScene(scene, MenuPath);
         }
 
         private static void PrepareWinner()
